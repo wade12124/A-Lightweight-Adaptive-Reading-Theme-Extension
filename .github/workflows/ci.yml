@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Static validation (19 checks)
+        run: python tools/validate.py extension
+
+      - name: Behavior assertions (65 cases)
+        run: node tools/test-time-logic.cjs
+        env:
+          PY312: python
+
+      - name: Package round-trip
+        run: python tools/package.py
