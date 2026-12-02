@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>冷暖阅读助手</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="shared.js"></script>
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>冷暖阅读助手</h1>
+    <div class="modes" role="group" aria-label="阅读主题">
+      <button type="button" data-mode="warm" aria-pressed="false">暖色</button>
+      <button type="button" data-mode="dark" aria-pressed="false">深色</button>
+      <button type="button" data-mode="auto" aria-pressed="false">自动</button>
+      <button type="button" data-mode="off" aria-pressed="false">关闭</button>
+    </div>
+    <section id="autoBox" class="auto-box" hidden>
+      <label class="field">
+        <span>暖色从</span>
+        <input type="time" id="warmFrom" value="06:30" step="60">
+      </label>
+      <label class="field">
+        <span>深色从</span>
+        <input type="time" id="darkFrom" value="18:30" step="60">
+      </label>
+    </section>
+    <p id="status" role="status" aria-live="polite">正在读取设置…</p>
+  </main>
+</body>
+</html>

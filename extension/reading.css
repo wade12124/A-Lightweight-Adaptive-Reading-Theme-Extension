@@ -1,0 +1,122 @@
+/*
+ * 冷暖阅读助手 · 页面主题（surface ②）
+ * 面板自身外观在 panel.css，两层严禁互染。
+ * v1.2.3 两处机制性修复（真机 CDP 审计定位）：
+ *  1) 深色文字不可读（div.tg 对比 1.17）：标记容器/正文区的后代改色由"标签白名单"升级为
+ *     全元素继承，且用三重属性选择器把特异性提到 (0,4,1)，压过站点自带的着色规则；
+ *     链接色规则同配三重属性（(0,4,2)）反指定回来。
+ *  2) 暖色下分隔符消失（1px 白条对比 1.15）：新增 .mb-rdiv 细条主题线色；
+ *     卡片/chip 的 border-color 成对给主题线色，区块边界恢复。
+ * 深色卡片底由与页面同色（#1d2028，边界消失）抬为 #232834。
+ * v1.2.4 分隔符机制补全（真机复检"依然没有了"定位的两个结构洞）：
+ *  a) 分隔线主流形态是元素 border 而非独立背景条，v1.2.3 只查 backgroundColor 全漏——
+ *     新增 .mb-rborder 判据（四边 1–3px 浅色不透明边框），只改线色不填背景；
+ *  b) 渐变浅底（bg 透明＋linear-gradient 浅色）会躲过浅色判定，深色模式=白纸＋浅色字，
+ *     content.js isLightSurface 并入卡片/chip 成对改色；懒加载由 MutationObserver 重扫。
+ */
+
+html[data-mb-reading-mode="warm"],
+html[data-mb-reading-mode="warm"] body {
+  background-color: #f6eedc !important;
+  color: #352d22 !important;
+  color-scheme: light;
+}
+
+html[data-mb-reading-mode="dark"],
+html[data-mb-reading-mode="dark"] body {
+  background-color: #1d2028 !important;
+  color: #e6e8ee !important;
+  color-scheme: dark;
+}
+
+html[data-mb-reading-mode] :is(main, article) {
+  background-color: transparent !important;
+  color: inherit !important;
+}
+
+/* 标记容器成对改色：背景＋文字＋边框线 */
+html[data-mb-reading-mode="dark"] :is(.mb-rcard, .mb-rchip) {
+  background-color: #232834 !important;
+  color: #e6e8ee !important;
+  border-color: #3a4356 !important;
+}
+
+html[data-mb-reading-mode="warm"] :is(.mb-rcard, .mb-rchip) {
+  background-color: #f1e7cf !important;
+  color: #352d22 !important;
+  border-color: #cbb98d !important;
+}
+
+/* 后代全元素继承（三重属性＝特异性 (0,4,1)）：站点自着色规则一律让位 */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] :is(.mb-rcard, .mb-rchip, .mb-rborder, main, article) :is(*),
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] :is(.mb-rcard, .mb-rchip, .mb-rborder, main, article) :is(*) {
+  color: inherit !important;
+}
+
+/* 链接反指定（同三重属性＋类型选择器＝(0,4,2)，赢回上一条） */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] :is(.mb-rcard, .mb-rchip, main, article) a,
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] a {
+  color: #93c5fd !important;
+}
+
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] :is(.mb-rcard, .mb-rchip, main, article) a,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a {
+  color: #175ab0 !important;
+}
+
+/* v1.2.3 分隔细条主题线色 */
+html[data-mb-reading-mode="dark"] .mb-rdiv {
+  background-color: #3a4356 !important;
+}
+
+html[data-mb-reading-mode="warm"] .mb-rdiv {
+  background-color: #cbb98d !important;
+}
+
+/* v1.2.4 border 型分隔线（li/section/hr 的 1–3px 浅色边框）：只改线色，不填背景 */
+html[data-mb-reading-mode="dark"] .mb-rborder {
+  border-color: #3a4356 !important;
+}
+
+html[data-mb-reading-mode="warm"] .mb-rborder {
+  border-color: #cbb98d !important;
+}
+
+/* v1.2.13（R17/SPEC-003 §3）→ v1.3.0（R17-E1/SPEC-005 §1／F2·N1）：显示类族——统一前景保护
+   引擎承载（非第五标记类；不入四类互斥集，族内互斥不叠，off 全清见 content.js）。触发＝
+   当前前景 vs alpha 合成有效底 cr<3（F1 门控），取值＝调色板内 argmax（F3）：
+   .mb-rinverse＝墨档（正文 #352d22；a 变体＝深链 #175ab0）；.mb-rilight＝浅档（正文 #e6e8ee；
+   a 变体＝浅链 #93c5fd）；.mb-rlink/.mb-rllink＝链接 argmax 死局（红底系）回落正文档的独立
+   载类（N1 处方：红A 墨 3.70／红B 墨 3.63 机械可达）。四重属性＝正文 (0,5,1)／链接 (0,5,2)，
+   稳压 B3 inherit (0,4,1) 与全局链接 (0,3,2)；零新色（四值全既有调色板，SPEC-003 复用先例）；
+   dark＋warm 双侧（SPEC-003 dark-only 边界经 C4 证据点名放宽，PM 12-02 16:15）；链接用元素
+   作用域 a.类：只改真正落在该档底上的链接，嵌套异底面不误涂；全部圈在模式前缀内（双表面隔离）。 */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] .mb-rinverse,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] .mb-rinverse {
+  color: #352d22 !important;
+}
+
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] a.mb-rinverse,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a.mb-rinverse {
+  color: #175ab0 !important;
+}
+
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] .mb-rilight,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] .mb-rilight {
+  color: #e6e8ee !important;
+}
+
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] a.mb-rilight,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a.mb-rilight {
+  color: #93c5fd !important;
+}
+
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] a.mb-rlink,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a.mb-rlink {
+  color: #352d22 !important;
+}
+
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] a.mb-rllink,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a.mb-rllink {
+  color: #e6e8ee !important;
+}

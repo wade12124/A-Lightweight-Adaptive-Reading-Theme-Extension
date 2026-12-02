@@ -1,0 +1,239 @@
+/*
+ * 冷暖阅读助手 · 面板外观（surface ①：抽屉 chrome）
+ * 本文件只管面板自身，页面主题色在 reading.css（surface ②），两层严禁互染。
+ * v1.2.3 重设计口径（ui-ux-pro-max：Minimalism/Swiss + Android 触控 48dp 档）：
+ *  紧凑预算——单行四按钮 44px、说明句并入状态行（CSS ::after，不动 panel.js）、
+ *  时间区改行内；标准布局目标抽屉 ≤45% 视口高；短屏（max-height:640）再收一档。
+ *  品牌色 #00305F 仅承担品牌/选中态/焦点环三职（对纯白 13.22:1，AA+AAA 双达标）；
+ *  琥珀 #A16207 仅作自动模式 4px 左边条，面积最小化。
+ *  宽度契约：min(560px,100%)；≤360px 时时间字段改单列（四按钮 44px 高在 360px 宽下
+ *  每个仍有 ~80px，两字标签不截断，故保持单行以满足占比目标）。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 品牌链（#00305F 派生） */
+  --brand: #00305F;
+  --brand-press: #00264C;
+  --brand-hover: #14416C;
+  --brand-mid: #4C6E8F;
+  --brand-line: #99ACBF;
+  --brand-wash: #D9E0E7;
+  --focus-ring: 0 0 0 3px rgba(0, 48, 95, 0.4);
+
+  /* 纸面中性链 */
+  --bg: #F5F5F5;
+  --surface: #FFFFFF;
+  --ink: #1A1A1A;
+  --ink-2: #334155;
+  --ink-3: #526179;
+
+  /* 琥珀仅作自动模式身份标（4px 左边条），面积最小化 */
+  --amber: #A16207;
+
+  --radius: 12px;
+  --tap: 44px;
+
+  font-family: system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  width: 100%;
+}
+
+main {
+  padding: 12px 16px 14px;
+  width: 100%;
+  max-width: min(560px, 100%);
+  margin: 0 auto;
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--brand);
+}
+
+/* ---------- 模式按钮组：单行四键，触控下限 44px，相邻间隙 8px ---------- */
+
+.modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+button {
+  min-height: var(--tap);
+  padding: 6px 4px;
+  border: 1px solid var(--brand-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+button:hover {
+  border-color: var(--brand-mid);
+}
+
+button:active {
+  background: var(--brand-wash);
+  border-color: var(--brand-mid);
+}
+
+/* 选中态＝品牌色实底＋白字（13.22:1），一眼可辨 */
+button[aria-pressed="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+button[aria-pressed="true"]:active {
+  background: var(--brand-press);
+  border-color: var(--brand-press);
+}
+
+/* 自动模式身份条：4px 琥珀左边线（inset 不增尺寸），仅此一处用琥珀 */
+button[data-mode="auto"][aria-pressed="true"] {
+  box-shadow: inset 4px 0 0 0 var(--amber);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 自动模式时间区：行内两字段＋行尾说明 ---------- */
+
+.auto-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  border: 1px solid var(--brand-wash);
+  border-left: 4px solid var(--amber);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+}
+
+.field > span {
+  color: var(--ink-2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+input[type="time"] {
+  min-height: var(--tap);
+  padding: 4px 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+
+input[type="time"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-color: var(--brand);
+}
+
+/* 说明句行内化：自动区规则一句话，占满行尾，不另起块 */
+.auto-box::after {
+  content: "两时刻之间用暖色，其余深色；支持跨午夜。";
+  flex-basis: 100%;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+/* ---------- 状态行：原说明句并入此处（CSS 伪元素，panel.js 契约零改动） ---------- */
+
+#status {
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+#status::after {
+  content: " 设置保存在本机，对所有授权网站生效。";
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* ---------- 短屏档：再收一档（触控下限 44px 不动） ---------- */
+
+@media (max-height: 640px) {
+  main {
+    padding: 8px 12px 10px;
+  }
+  h1 {
+    font-size: 16px;
+    margin-bottom: 8px;
+  }
+  .modes {
+    gap: 6px;
+  }
+  .auto-box {
+    margin-top: 8px;
+    padding: 6px 8px;
+    gap: 4px 10px;
+  }
+  #status {
+    margin-top: 8px;
+  }
+}
+
+/* ---------- 窄容器：时间字段改单列；宽度契约 ≤360px ---------- */
+
+@media (max-width: 360px) {
+  main {
+    padding: 10px 12px 12px;
+  }
+  .auto-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field {
+    justify-content: space-between;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input {
+    transition: none;
+  }
+}
