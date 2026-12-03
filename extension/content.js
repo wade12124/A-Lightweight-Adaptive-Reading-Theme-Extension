@@ -602,7 +602,13 @@
   // ＝真实渲染白面；同源机械提取件 .automation\logs\v1.3.0\jzz-selectors.json）。E3 行内浅底
   // （#C6EFCE/#FFC7CE JS 注入）无选择器可匹配＝不可证伪集（docs05 登记），不入本表。
   const SITE_RULES = [
-    { domain: "www.baidu.com", excludeSelectors: [], includeSelectors: ["div.wise-dislike"] },
+    // v1.3.3（round20 百度搜索页）：formSelectors＝显式登记的表单控件面（B4 唯一开口，逐选择器人工审靶）。
+    // 证据＝.automation\logs\v1.3.3\probe\（www/m 两 host 移动版均 18×button.sc-sublink 恒
+    // rgb(245,246,250)，深/暖两侧皆为亮块；BUTTON 不在 includeSelectors 可涂面内）。选择器为实测最小集。
+    { domain: "www.baidu.com", excludeSelectors: [], includeSelectors: ["div.wise-dislike"],
+      formSelectors: ["button.sc-sublink"] },
+    { domain: "m.baidu.com", excludeSelectors: [], includeSelectors: [],
+      formSelectors: ["button.sc-sublink"] },
     { domain: "jzzglod.site", excludeSelectors: [], includeSelectors: [
       ".auth-wrap", ".auth-btn.ghost", ".wx-icon-btn", ".wx-icon-btn:hover",
       ".code-field .code-btn:disabled", ".auth-verify-box", ".auth-avatar-prev",
@@ -645,8 +651,11 @@
     return null;
   }
   // include 命中→强制 rchip 涂底（既有通路，不叠第五类、不降 B4 本体判据）。豁免仅 opacity 门；
-  // display:none/visibility:hidden 不豁免；B4"表单/媒体标签永不标"红线不豁免（:hover/瞬时态
+  // display:none/visibility:hidden 不豁免；B4"表单/媒体标签永不标"红线默认不豁免（:hover/瞬时态
   // 选择器命中不了属预期惰面，登记 docs05）。零新 storage 键、零新监听。
+  // v1.3.3（round20）：formSelectors＝显式登记的表单控件面，是 B4 的唯一开口——仅该表命中的
+  // BUTTON/INPUT 等可涂 rchip；includeSelectors 路径的 B4 跳过语义与 v1.3.2 逐字不变（jzzglod
+  // ghost button 断言即回归守护）。表为空/未配＝零成本（零额外 qSA）。
   function applySiteRules(scope, mode) {
     if (mode !== "dark" && mode !== "warm") {
       return;
@@ -655,7 +664,11 @@
     if (!rules) {
       return;
     }
-    for (const sel of rules.includeSelectors) {
+    const passes = [
+      { sels: rules.includeSelectors || [], allowForm: false },
+      { sels: rules.formSelectors || [], allowForm: true }
+    ];
+    for (const pass of passes) for (const sel of pass.sels) {
       let els;
       try {
         els = [...scope.querySelectorAll(sel)];
@@ -666,8 +679,8 @@
         continue; // 选择器异常/旧内核缺 matches＝该条惰化，不影响其余（docs02 §7 待真机注）
       }
       for (const el of els) {
-        if (/^(INPUT|BUTTON|SELECT|TEXTAREA|CANVAS|SVG|IMG|VIDEO|IFRAME)$/.test(el.tagName)) {
-          continue; // B4 永不标红线
+        if (!pass.allowForm && /^(INPUT|BUTTON|SELECT|TEXTAREA|CANVAS|SVG|IMG|VIDEO|IFRAME)$/.test(el.tagName)) {
+          continue; // B4 永不标红线（formSelectors 显式登记面除外，按选择器逐条审靶）
         }
         try {
           const cs = getComputedStyle(el);

@@ -830,6 +830,33 @@ function runContent(state, fakeDate, els, opts = {}) {
     assert.ok(!offSite.__cls.has("mb-rinverse") && !offSite.__cls.has("mb-rilight"), "非命中站 α 面（opacity 0）引擎亦不动作（⑥口径一致）");
     cases.push(["R19-MIN include 语义四断言", true]);
   }
+  {
+    // v1.3.3（round20 百度搜索页）：formSelectors＝B4 唯一开口（逐选择器审靶）。先红自证：
+    // v1.3.2 码 applySiteRules 仅遍历 includeSelectors 且恒跳 BUTTON→本组按键断言必红。
+    const bchip = mkEl({ tag: "BUTTON", w: 185, h: 40, hasP: false, text: "文字朗读器", bg: "rgb(245,246,250)" });
+    bchip.__cls.add("sc-sublink");
+    bchip.__cls.add("button_6HzAc"); // 实测复合类串（churn 噪声类，验证 .sc-sublink 单类命中即涂）
+    await runContent({ mode: "dark" }, [22, 0], [bchip], { hostname: "www.baidu.com" });
+    assert.ok(bchip.__cls.has("mb-rchip"), "v1.3.3：www.baidu.com button.sc-sublink 显式登记→涂 rchip（v1.3.2 B4 恒跳→红）");
+    assert.strictEqual([...bchip.__cls].filter((c) => c.startsWith("mb-")).length, 1, "v1.3.3 走既有 rchip 不叠第五类");
+    const mchip = mkEl({ tag: "BUTTON", w: 185, h: 40, hasP: false, text: "文字朗读器", bg: "rgb(245,246,250)" });
+    mchip.__cls.add("sc-sublink");
+    await runContent({ mode: "warm" }, [10, 0], [mchip], { hostname: "m.baidu.com" });
+    assert.ok(mchip.__cls.has("mb-rchip"), "v1.3.3：m.baidu.com 独立条目（siteRules endsWith 不跨 host；warm 侧同涂）");
+    const otherHost = mkEl({ tag: "BUTTON", w: 185, h: 40, hasP: false, text: "文字朗读器", bg: "rgb(245,246,250)" });
+    otherHost.__cls.add("sc-sublink");
+    await runContent({ mode: "dark" }, [22, 0], [otherHost], { hostname: "www.example.com" });
+    assert.ok(!otherHost.__cls.has("mb-rchip"), "v1.3.3：非命中站零影响（formSelectors 不外溢）");
+    const otherCls = mkEl({ tag: "BUTTON", w: 185, h: 40, hasP: false, text: "其它按钮", bg: "rgb(245,246,250)" });
+    otherCls.__cls.add("some-other-btn");
+    await runContent({ mode: "dark" }, [22, 0], [otherCls], { hostname: "www.baidu.com" });
+    assert.ok(!otherCls.__cls.has("mb-rchip"), "v1.3.3：命中站未登记按钮仍守 B4（开口只到 sc-sublink）");
+    const stale = mkEl({ tag: "BUTTON", w: 185, h: 40, hasP: false, text: "文字朗读器", bg: "rgb(245,246,250)" });
+    stale.__cls.add("mb-rchip"); // 上一模式残留（off 前）
+    await runContent({ mode: "off" }, [22, 0], [stale], { hostname: "www.baidu.com" });
+    assert.ok(!stale.__cls.has("mb-rchip"), "v1.3.3：off 全清覆盖 formSelectors 涂出的按钮（clearContentCards 同源）");
+    cases.push(["v1.3.3 formSelectors 表单开口五断言（含站隔离/选择器最小集/off 全清）", true]);
+  }
 
   // ---------- v1.3.1 SPEC-006 修复轮新断言组（EXEC-006 v1.1 步骤2；对 v1.3.0 旧码先红自证） ----------
   {
