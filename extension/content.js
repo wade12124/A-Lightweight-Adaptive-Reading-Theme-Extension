@@ -89,7 +89,7 @@
   // v1.3.0（R17-E1／SPEC-005 §1）：显示类族＝统一前景保护引擎承载（墨/浅/墨链回落/浅链回落）。
   // 非第五标记类、族内互斥不叠、进 clearContentCards＋off 全清名单＋快照（B2 口径见 docs04）。
   const DISPLAY_CLASSES = ["mb-rinverse", "mb-rilight", "mb-rlink", "mb-rllink"];
-  const ALL_MB_CLASSES = ["mb-rcard", "mb-rchip", "mb-rdiv", "mb-rborder", ...DISPLAY_CLASSES];
+  const ALL_MB_CLASSES = ["mb-rcard", "mb-rchip", "mb-rdiv", "mb-rborder", "mb-rsurf", ...DISPLAY_CLASSES];
   const MB_SELECTOR = ALL_MB_CLASSES.map((c) => "." + c).join(", ");
   const FAMILY_SELECTOR = DISPLAY_CLASSES.map((c) => "." + c).join(", ");
   function clearContentCards() {
@@ -605,10 +605,18 @@
     // v1.3.3（round20 百度搜索页）：formSelectors＝显式登记的表单控件面（B4 唯一开口，逐选择器人工审靶）。
     // 证据＝.automation\logs\v1.3.3\probe\（www/m 两 host 移动版均 18×button.sc-sublink 恒
     // rgb(245,246,250)，深/暖两侧皆为亮块；BUTTON 不在 includeSelectors 可涂面内）。选择器为实测最小集。
+    // v1.3.3b（设备补测）：surfaceSelectors＝白色由 ::before 伪元素绘制的审靶面（伪元素白层
+    // 不随 background-color 变化）。设备证据 residual-deep.json：#page/.se-page-bd 的 ::before
+    // ＝20px 全宽白条（截图 1 红线处）；zhihu button.ContentItem-more 的 ::before＝177px 白底＋
+    // mask 渐变（截图 2 "阅读全文"白渐变）＋按钮本体白底。处理＝标 mb-rsurf，CSS 同时压元素底与伪元素层。
     { domain: "www.baidu.com", excludeSelectors: [], includeSelectors: ["div.wise-dislike"],
-      formSelectors: ["button.sc-sublink"] },
+      formSelectors: ["button.sc-sublink"],
+      surfaceSelectors: ["#page.search-page", ".se-page-bd"] },
     { domain: "m.baidu.com", excludeSelectors: [], includeSelectors: [],
-      formSelectors: ["button.sc-sublink"] },
+      formSelectors: ["button.sc-sublink"],
+      surfaceSelectors: ["#page.search-page", ".se-page-bd"] },
+    { domain: "zhihu.com", excludeSelectors: [], includeSelectors: [],
+      surfaceSelectors: ["button.ContentItem-more"] },
     { domain: "jzzglod.site", excludeSelectors: [], includeSelectors: [
       ".auth-wrap", ".auth-btn.ghost", ".wx-icon-btn", ".wx-icon-btn:hover",
       ".code-field .code-btn:disabled", ".auth-verify-box", ".auth-avatar-prev",
@@ -665,8 +673,9 @@
       return;
     }
     const passes = [
-      { sels: rules.includeSelectors || [], allowForm: false },
-      { sels: rules.formSelectors || [], allowForm: true }
+      { sels: rules.includeSelectors || [], allowForm: false, cls: "mb-rchip" },
+      { sels: rules.formSelectors || [], allowForm: true, cls: "mb-rchip" },
+      { sels: rules.surfaceSelectors || [], allowForm: true, cls: "mb-rsurf" }
     ];
     for (const pass of passes) for (const sel of pass.sels) {
       let els;
@@ -690,7 +699,7 @@
         } catch {
           continue;
         }
-        addMark(el, "mb-rchip"); // 豁免 opacity≥0.3 与全部尺寸/文本门槛（静态表＝人工审靶面）
+        addMark(el, pass.cls); // 豁免 opacity≥0.3 与全部尺寸/文本门槛（静态表＝人工审靶面）；surfaceSelectors 标 mb-rsurf（伪元素白层）
       }
     }
   }

@@ -120,3 +120,29 @@ html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-m
 html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] a.mb-rllink {
   color: #e6e8ee !important;
 }
+
+/* v1.3.3b（设备补测 2026-12-03）：审靶白面层 mb-rsurf——白色由 ::before/::after 伪元素绘制（或按钮
+   自身白底），只改 background-color 压不掉。规则＝伪元素层透明化＋按钮变体改主题底/字色；仅站点规则
+   surfaceSelectors 命中面（百度 #page/.se-page-bd 的 20px 白条、知乎 button.ContentItem-more 的
+   阅读全文白渐变），非全站。div 容器不动字色（文字仍由前景保护引擎接管）。 */
+html[data-mb-reading-mode="dark"] .mb-rsurf::before,
+html[data-mb-reading-mode="dark"] .mb-rsurf::after,
+html[data-mb-reading-mode="warm"] .mb-rsurf::before,
+html[data-mb-reading-mode="warm"] .mb-rsurf::after {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+html[data-mb-reading-mode="dark"] button.mb-rsurf {
+  background-color: #232834 !important;
+}
+html[data-mb-reading-mode="dark"] button.mb-rsurf,
+html[data-mb-reading-mode="dark"] button.mb-rsurf :is(*) {
+  color: #e6e8ee !important;
+}
+html[data-mb-reading-mode="warm"] button.mb-rsurf {
+  background-color: #f1e7cf !important;
+}
+html[data-mb-reading-mode="warm"] button.mb-rsurf,
+html[data-mb-reading-mode="warm"] button.mb-rsurf :is(*) {
+  color: #352d22 !important;
+}

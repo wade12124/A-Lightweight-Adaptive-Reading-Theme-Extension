@@ -120,7 +120,7 @@ const borderProps = (el) => {
 function runContent(state, fakeDate, els, opts = {}) {
   const attrs = {};
   const marked = (c) => els.filter((e) => e.__cls.has(c));
-  const mergedMarked = () => [...new Set(["mb-rcard", "mb-rchip", "mb-rdiv", "mb-rborder", ...DISPLAY_CLASSES].flatMap((c) => marked(c)))]; // v1.3.0 合并表随类族扩（P3-2）
+  const mergedMarked = () => [...new Set(["mb-rcard", "mb-rchip", "mb-rdiv", "mb-rborder", "mb-rsurf", ...DISPLAY_CLASSES].flatMap((c) => marked(c)))]; // v1.3.0 合并表随类族扩（P3-2）；v1.3.3b 增 mb-rsurf（surfaceSelectors 白面层）
   const qsaSite = (sel) => els.filter((e) => stubMatch(e, sel)); // R19-MIN include 桩语义（复合匹配，见 stubMatch 注）
   const root = {
     hasAttribute: (n) => n in attrs,
@@ -856,6 +856,33 @@ function runContent(state, fakeDate, els, opts = {}) {
     await runContent({ mode: "off" }, [22, 0], [stale], { hostname: "www.baidu.com" });
     assert.ok(!stale.__cls.has("mb-rchip"), "v1.3.3：off 全清覆盖 formSelectors 涂出的按钮（clearContentCards 同源）");
     cases.push(["v1.3.3 formSelectors 表单开口五断言（含站隔离/选择器最小集/off 全清）", true]);
+  }
+  {
+    // v1.3.3b（设备补测 2026-12-03）：surfaceSelectors＝白色由 ::before 伪元素绘制的审靶面
+    // （百度 #page/.se-page-bd 的 20px 全宽白条；知乎 button.ContentItem-more 的"阅读全文"白渐变）。
+    // 先红自证：v1.3.3 码无 surfaceSelectors 路径→本组必红。处理＝标 mb-rsurf，CSS 压伪元素层。
+    const pg = mkEl({ id: "page", w: 400, h: 900, hasP: false, text: "", bg: "rgba(0,0,0,0)" });
+    pg.__cls.add("search-page");
+    const bd = mkEl({ w: 400, h: 900, hasP: false, text: "", bg: "rgb(35,40,52)" });
+    bd.__cls.add("se-page-bd");
+    await runContent({ mode: "dark" }, [22, 0], [pg, bd], { hostname: "www.baidu.com" });
+    assert.ok(pg.__cls.has("mb-rsurf"), "v1.3.3b：www #page.search-page 标 mb-rsurf（伪元素白条，v1.3.3 旧码必红）");
+    assert.ok(bd.__cls.has("mb-rsurf"), "v1.3.3b：.se-page-bd 同标（20px 白条伪元素）");
+    assert.strictEqual([...pg.__cls].filter((c) => c.startsWith("mb-")).length, 1, "v1.3.3b：不叠第二类");
+    const rmb = mkEl({ tag: "BUTTON", w: 92, h: 25, hasP: false, text: "阅读全文", bg: "rgb(255,255,255)" });
+    rmb.__cls.add("ContentItem-more");
+    await runContent({ mode: "warm" }, [10, 0], [rmb], { hostname: "www.zhihu.com" });
+    assert.ok(rmb.__cls.has("mb-rsurf"), "v1.3.3b：zhihu button.ContentItem-more 标 mb-rsurf（warm 侧可达）");
+    const other = mkEl({ id: "page", w: 400, h: 900, hasP: false, text: "", bg: "rgba(0,0,0,0)" });
+    other.__cls.add("search-page");
+    await runContent({ mode: "dark" }, [22, 0], [other], { hostname: "www.example.com" });
+    assert.ok(!other.__cls.has("mb-rsurf"), "v1.3.3b：非命中站零影响（surfaceSelectors 不外溢）");
+    const stale2 = mkEl({ id: "page", w: 400, h: 900, hasP: false, text: "", bg: "rgba(0,0,0,0)" });
+    stale2.__cls.add("search-page");
+    stale2.__cls.add("mb-rsurf");
+    await runContent({ mode: "off" }, [22, 0], [stale2], { hostname: "www.baidu.com" });
+    assert.ok(!stale2.__cls.has("mb-rsurf"), "v1.3.3b：off 全清覆盖 mb-rsurf（clearContentCards 同源）");
+    cases.push(["v1.3.3b surfaceSelectors 伪元素白面层六断言（含站隔离/不叠类/off 全清/warm 侧）", true]);
   }
 
   // ---------- v1.3.1 SPEC-006 修复轮新断言组（EXEC-006 v1.1 步骤2；对 v1.3.0 旧码先红自证） ----------
