@@ -23,7 +23,7 @@ jobs:
       - name: Static validation (19 checks)
         run: python tools/validate.py extension
 
-      - name: Behavior assertions (65 cases)
+      - name: Behavior assertions (77 cases)
         run: node tools/test-time-logic.cjs
         env:
           PY312: python

@@ -1,0 +1,48 @@
+/*
+ * A 方案修复域（2026-12-06，v1.3.8）
+ * 仅承载 A 方案的四项可读性修复，基座 reading.css 保持通用引擎：
+ *   1) 标记容器自色守卫：四重模式属性 (0,5,1) 压过 B3 后代 inherit / 站点高特异性继承；
+ *   2) 标记容器内普通链接按容器档配色（带显示类的链接保留局部判定）；
+ *   3) tokenrhythm 峰谷价说明气泡：站点固定深底，display 切换不触发 childList 重扫，
+ *      由站点 CSS 直接定浅字（off 态不作用）。
+ * 本文件由 manifest content_scripts.css 在 reading.css 之后加载；不新增监听/权限/storage。
+ */
+
+/* 1) 标记容器自色守卫：背景＋文字＋边框线 */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] :is(.mb-rcard, .mb-rchip) {
+  background-color: #232834 !important;
+  color: #e6e8ee !important;
+  border-color: #3a4356 !important;
+}
+
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] :is(.mb-rcard, .mb-rchip) {
+  background-color: #f1e7cf !important;
+  color: #352d22 !important;
+  border-color: #cbb98d !important;
+}
+
+/* 2) 标记容器内普通链接按容器档配色 */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] :is(.mb-rcard, .mb-rchip) a:not(.mb-rinverse):not(.mb-rilight):not(.mb-rlink):not(.mb-rllink) {
+  color: #93c5fd !important;
+}
+
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] :is(.mb-rcard, .mb-rchip) a:not(.mb-rinverse):not(.mb-rilight):not(.mb-rlink):not(.mb-rllink) {
+  color: #175ab0 !important;
+}
+
+/* 3) tokenrhythm 价格 tooltip（站点固定深底） */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] .model-price-tooltip,
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] .model-price-tooltip :is(*),
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] .model-price-tooltip,
+html[data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"][data-mb-reading-mode="warm"] .model-price-tooltip :is(*) {
+  color: #e6e8ee !important;
+}
+
+/* 4) v1.3.13（轮28＝P0-13 RC-BG-IMAGE 首批，用户截图＋probe-domfocus 归因）：东财「热门话题」
+   卡片底＝url 背景图（元素自身 backgroundColor 透明，图直接铺在已暗的主题卡里），引擎判不了
+   图片明暗 → 浅字压浅绿图（实测 cr≈1.2，证据 em-hottopic-card-dom.json＝div.item.green url(...)）。
+   审靶＝仅 dark 去底图，露出祖先 mb-rcard 主题深底（浅字×深底即正常）；warm 不动（暖色墨字
+   ×原图浅绿底本已可读，保留站点设计）。选择器站级唯一（.hottopic 类族），不外溢。 */
+html[data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"][data-mb-reading-mode="dark"] .hottopic .item.green {
+  background-image: none !important;
+}

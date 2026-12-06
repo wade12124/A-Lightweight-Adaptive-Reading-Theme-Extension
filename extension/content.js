@@ -14,7 +14,10 @@
   // content world 全局 __mbReadingScanStats（CDP evaluate 即得）。双注入时
   // 上方守卫先 return，且此处保留既有对象继续累计，不重置。
   const stats = (globalThis.__mbReadingScanStats = globalThis.__mbReadingScanStats ||
-    { rounds: 0, rescanRounds: 0, lastMs: 0, maxMs: 0, incrementalRounds: 0, fallbackFullRescans: 0 });
+    { rounds: 0, rescanRounds: 0, lastMs: 0, maxMs: 0, incrementalRounds: 0, fallbackFullRescans: 0,
+      paintProbes: 0, paintFlips: 0, paintUnknown: 0,
+      rechecks: 0, recheckDrops: 0, deferredRechecks: 0, deferredDrops: 0 }); // v1.3.10（B）：绘制底探测累计读数；v1.3.14（轮29）：迁移窗复核计数/封顶丢弃＋迟到复扫计数（CDP evaluate 即得）
+  stats.paintProbes = stats.paintProbes || 0; stats.paintFlips = stats.paintFlips || 0; stats.paintUnknown = stats.paintUnknown || 0; stats.rechecks = stats.rechecks || 0; stats.recheckDrops = stats.recheckDrops || 0; stats.deferredRechecks = stats.deferredRechecks || 0; stats.deferredDrops = stats.deferredDrops || 0; // 双注入保留旧对象防御
   const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
   function scan(mode, isRescan, scope) {
     const t0 = nowMs();
@@ -235,18 +238,131 @@
     }
     return base;
   }
+  // ---------- v1.3.10（B／RC-BG-STACK，PROBE-20261206-ui-matrix §4.1）：实际绘制底校验 ----------
+  // 病灶：effectiveBgOf 只沿 DOM 祖先走，漏掉兄弟/覆盖层/渐变绘制面（cosc-card-peak 深色渐变、
+  //   tooltip、se-page-bd overlay＝P0-1/P0-4/P2-2 共根）。判得浅底时以元素中心 elementsFromPoint
+  //   走绘制栈：首个非链层实际铺底元素（opaque rgb，或渐变 stop 数值均值近似）＝绘制底替换祖先判底；
+  //   url/不可析渐变＝保守保祖先底＋unknown 登记（不可证伪集同族）。反向（判深绘浅）＝扩展位（D 轮定性）。
+  // 预算：仅「自身层不可判∧判得浅底∧视口内」才探测；paintLayers 区域缓存把同覆盖层摊为一次探测；
+  //   每轮 PAINT_PROBE_CAP 上限、超限整体退化 v1.3.9 行为；老内核缺 API＝退化。stats 三项累计。
+  const PAINT_PROBE_CAP = 64;
+  const PAINT_LAYER_CAP = 96;
+  function gradientApprox(cs) { // 渐变 stop rgb()/rgba() 数值三元均值；0/＞8/不可析＝null（保守）
+    const m = (cs.backgroundImage || "").match(/rgba?\([^)]*\)/g);
+    if (!m || !m.length || m.length > 8) {
+      return null;
+    }
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const s of m) {
+      const p = parseRgb(s);
+      if (!p) {
+        return null;
+      }
+      r += p[0]; g += p[1]; b += p[2]; n++;
+    }
+    return n ? [r / n, g / n, b / n] : null;
+  }
+  function cachePaint(node, rect, bg) {
+    if (!paintLayers || paintLayers.length >= PAINT_LAYER_CAP) {
+      return; // 缓存自身封顶＝退化保祖先底（预算守护）
+    }
+    let r2 = rect;
+    if (node && node !== root) {
+      try { r2 = node.getBoundingClientRect(); } catch { /* 异常＝用探测者区 */ } // 正/未知命中＝以铺底元素自身区摊化（同覆盖层全簇一次探测）；负缓存 node=null 用探测者区
+    }
+    paintLayers.push({ node: node || null, x0: r2.left, y0: r2.top,
+      x1: r2.left + r2.width, y1: r2.top + r2.height, bg: bg || null });
+  }
+  function paintVerifyBg(el, cs, base, mode, r) {
+    if (!base || (mode !== "dark" && mode !== "warm")) {
+      return base; // off/未定＝零成本（apply off 分支本不进标记通路）
+    }
+    if (lumOf(base) < 0.5) {
+      return base; // 判得深底＝不在本失效族（扩展位），零探测
+    }
+    if (classifyBg(cs)) {
+      return base; // 自身层可判＝绘制底即自身，零探测
+    }
+    if (!paintLayers) {
+      paintLayers = [];
+    }
+    let rect = r;
+    if (!rect) {
+      try { rect = el.getBoundingClientRect(); } catch { return base; }
+    }
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    if (rect.width < 8 || rect.height < 8 || cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight) {
+      return base; // 视口外/小碎片＝零探测（保祖先底，登记口径见 round-plan）
+    }
+    for (const L of paintLayers) {
+      if (L.node && !L.node.isConnected) {
+        continue; // SPA 换节点＝旧缓存弃（可重探）
+      }
+      if (cx >= L.x0 && cx <= L.x1 && cy >= L.y0 && cy <= L.y1) {
+        return L.bg || base; // bg null＝未知/负缓存区：保祖先底
+      }
+    }
+    if (paintProbes >= PAINT_PROBE_CAP) {
+      return base; // 每轮预算到顶＝退化 v1.3.9 行为（stats.paintProbes 可读频度）
+    }
+    paintProbes++;
+    stats.paintProbes++;
+    let stack;
+    try { stack = document.elementsFromPoint(cx, cy); } catch { return base; } // 老内核缺 API＝整段退化
+    if (!stack || !stack.length) {
+      return base;
+    }
+    for (const node of stack) {
+      if (!node || node === el || node.contains(el) || el.contains(node)) {
+        continue; // 自身链层（祖先/自身/后代）＝往下走
+      }
+      let cs2;
+      try { cs2 = getComputedStyle(node); } catch { continue; }
+      if (Number(cs2.opacity) < 0.5) {
+        continue; // 淡半透层不算铺底（保守，往下走）
+      }
+      const lay = classifyBg(cs2);
+      if (lay) {
+        cachePaint(node, rect, lay);
+        if (lumOf(lay) < 0.5) { stats.paintFlips++; }
+        return lay;
+      }
+      const img = cs2.backgroundImage || "";
+      if (img.includes("gradient")) {
+        const approx = gradientApprox(cs2);
+        if (approx) {
+          cachePaint(node, rect, approx);
+          if (lumOf(approx) < 0.5) { stats.paintFlips++; }
+          return approx;
+        }
+        stats.paintUnknown++;
+        cachePaint(node, rect, null);
+        return base; // 不可析渐变＝保守保祖先底（不可证伪登记）
+      }
+      if (img.includes("url(")) {
+        stats.paintUnknown++;
+        cachePaint(node, rect, null);
+        return base; // 图片绘制面＝不可证伪保守位
+      }
+      // 透明无绘制（包装层）＝往下走
+    }
+    cachePaint(null, rect, null); // 全栈无绘制面＝负缓存本区（摊同区复查）
+    return base;
+  }
   // 核心判读（SPEC §1）：给定元素＋当前计算样式 → 应使用的显示类名；null＝不动作。
   // F1 门控：当前前景（半透则合成到有效底）vs 有效底 cr≥3 即跳过；F3：调色板内 argmax 取值
   // （正文 {墨,浅}；链接先 {深链,浅链}，N1 最优仍 <3 回落正文 {墨,浅} 以 rlink/rllink 承载）。
-  function inverseClassFor(el, cs, mode) {
+  function inverseClassFor(el, cs, mode, r) {
     const fg = parseRgb(cs.color);
     if (!fg) {
       return null;
     }
-    const bg = effectiveBgOf(el, cs, mode);
+    let bg = effectiveBgOf(el, cs, mode);
     if (!bg) {
       return null;
     }
+    bg = paintVerifyBg(el, cs, bg, mode, r); // v1.3.10（B/RC-BG-STACK）：判浅底→绘制面校验（判深/自身层可铺＝零探测短路）
     const Lbg = lumOf(bg);
     const Lfg = lumOf(fg[3] >= 1 ? fg : composeOver(fg, bg));
     if (crLum(Lfg, Lbg) >= 3) {
@@ -375,6 +491,7 @@
     hookCandidates = [];  // v1.3.0（R17-E1）：本次扫描的 [元素, 显示类名] 候选
     bgEffMap = new Map(); // v1.3.0：元素→最近可判不透明底缓存（文档序摊还；v1.2.13 bgClassMap 骨架沿用）
     bgOverrideMap = buildBgOverrideMap(); // v1.3.2（F-1）：轮初构建，必先于 markShells 消费；每轮重建（增量轮亦以 root 查）
+    paintLayers = null; paintProbes = 0; // v1.3.10（B）：轮初 reset（增量轮亦）——防 SPA 换节点 stale；null＝惰性分配
     const vw = innerWidth;
     let candidates;
     if (scope) {
@@ -430,7 +547,7 @@
       // :184 本遍 cs（gCS 不增，F5①），仅门控疑似面才走上溯；候选门删 innerText/media 普查
       // （F5③，〔T〕E1 组零读取断言）；真正判据＝inverseClassFor 内 F1 cr<3 门控（达标零反算）。
       if ((mode === "dark" || mode === "warm") && !hasMbClass(el) && Number(cs.opacity) >= 0.3) {
-        const cls = inverseClassFor(el, cs, mode);
+        const cls = inverseClassFor(el, cs, mode, r); // v1.3.10（B）：本遍 gBCR 直传（零重复布局读）
         if (cls) {
           hookCandidates.push([el, cls, !!classifyBg(cs)]); // 第三位＝自身层不透明可判标志（零额外 gCS）
         }
@@ -467,6 +584,8 @@
   let hookCandidates = null; // v1.3.0（R17-E1）：本次扫描收集的 [元素, 类名] 候选
   let bgEffMap = null;       // v1.3.0：元素→最近可判不透明底缓存（effectiveBgOf 文档序摊还）
   let bgOverrideMap = null;  // v1.3.2（SPEC-007）：元素→审靶 opaque 底缓存；null＝非命中站（walk 先短路零成本）
+  let paintLayers = null;    // v1.3.10（B）：绘制层区域缓存 [{x0,y0,x1,y1,bg|null,node|null}]；bg null＝未知/负缓存区（保祖先底）
+  let paintProbes = 0;       // v1.3.10（B）：本轮 elementsFromPoint 计数（上限 PAINT_PROBE_CAP；stats.paintProbes 为累计读数）
   // v1.3.2（SPEC-007 §2／Pro F-1 时序钉死）：bgOverrideMap 每轮 markContentCards 轮初（bgEffMap
   // reset 同点）以 root 为查询根独立轻量 pass 构建——必先于 markShells hook 候选收集（effectiveBgOf
   // walk 唯一最先消费点）；每轮重建防 SPA 换节点 stale（增量轮亦以 root 查，header/section 常驻采集）。
@@ -575,10 +694,11 @@
       } catch {
         continue;
       }
-      const bg = effectiveBgOf(el, cs, mode);
+      let bg = effectiveBgOf(el, cs, mode);
       if (!bg) {
         continue; // 底不可判（图底等）＝保持现类（族色是调色板值，撤类＝放开站点原前景更坏；不可证伪登记）
       }
+      bg = paintVerifyBg(el, cs, bg, mode); // v1.3.10（B）：尾挥按绘制底复查——防"保护错了还判有效"（墨压绘制深渐变而祖先判浅＝假达标保持）
       const cur = DISPLAY_CLASSES.find((d) => el.classList.contains(d)) || null;
       const curFg = familyFg(el, cur);
       if (cur && curFg && crLum(lumOf(curFg), lumOf(bg)) >= 3) {
@@ -597,7 +717,8 @@
   // ---------- v1.3.0（R19-MIN／SPEC-005 §3）站点静态内嵌规则表（JSON-only，零 storage/UI） ----------
   // 契约条款＝docs04 B2，表实体与不可证伪集登记＝docs05 架构三件 R19 节。schema 对齐 R19 契约
   // {domain, excludeSelectors[], includeSelectors[]}；本子集仅占第一级（站点规则），excludeSelectors
-  // 留空、四级处理顺序条款对本表不适用（显式声明）。jzzglod 表枚举自 hook84 E2 审计件
+  // 留空、四级处理顺序条款对本表不适用（显式声明）。v1.3.3 增 formSelectors[]／surfaceSelectors[]；
+  // v1.3.2 增 bgOverrideSelectors[]。jzzglod 表枚举自 hook84 E2 审计件
   // （.automation\logs\v1.2.14\audit\dark-coverage-uncovered.txt，68 条站点 dark 主题无深底同配
   // ＝真实渲染白面；同源机械提取件 .automation\logs\v1.3.0\jzz-selectors.json）。E3 行内浅底
   // （#C6EFCE/#FFC7CE JS 注入）无选择器可匹配＝不可证伪集（docs05 登记），不入本表。
@@ -617,6 +738,22 @@
       surfaceSelectors: ["#page.search-page", ".se-page-bd"] },
     { domain: "zhihu.com", excludeSelectors: [], includeSelectors: [],
       surfaceSelectors: ["button.ContentItem-more"] },
+    // v1.3.11（round26＝backlog P0-11，轮25 真机 CONFIRMED）：mimo studio 弹窗/顶栏 BUTTON 面。
+    // 证据 .automation\logs\v1.3.10\probe\mimo-{dark,warm}-audit.json——「你的专属音色」弹窗
+    // 我知道了/立即体验（div.shadow-3xl 动作行）、顶栏立即登录（nav）、立即创建（bg-mimo-btn-primary-
+    // bg-default）双模各 3 处低对比（dark cr1.22/1.2；warm cr1.55）＝BUTTON 被 B4 双路跳过、
+    // 站点前景撞主题底（RC-LINK-CROSS/RC-FORM-WHITE 族）。登记范围＝审靶容器限定，不站级泛涂
+    // button.inline-flex（防波及未审品牌 CTA）。「升级」徽章 cr2.58＝残差登记不入本表。
+    { domain: "aistudio.xiaomimimo.com", excludeSelectors: [], includeSelectors: [],
+      formSelectors: ["div.shadow-3xl button.inline-flex.justify-center",
+        "nav button.inline-flex.justify-center",
+        "button.bg-mimo-btn-primary-bg-default"] },
+    // v1.3.12（round27＝backlog P0-12，轮26 真机 CONFIRMED）：东财系 PC 式顶条 `div.tw-nav`
+    // 站点自绘 opaque 白底(247)且无文本子节点面积路不进涂底 → ll 全局链接色压白＝cr1.68×2
+    //（网站首页/加收藏，probe/emkx-dark.json）。includeSelectors 审靶＝强制 rchip；host 后缀
+    // endsWith 覆盖 kuaixun/要闻/行情各子域，非快页无此节点＝零影响。
+    { domain: "eastmoney.com", excludeSelectors: [],
+      includeSelectors: ["div.tw-nav"] },
     { domain: "jzzglod.site", excludeSelectors: [], includeSelectors: [
       ".auth-wrap", ".auth-btn.ghost", ".wx-icon-btn", ".wx-icon-btn:hover",
       ".code-field .code-btn:disabled", ".auth-verify-box", ".auth-avatar-prev",
@@ -659,7 +796,7 @@
     return null;
   }
   // include 命中→强制 rchip 涂底（既有通路，不叠第五类、不降 B4 本体判据）。豁免仅 opacity 门；
-  // display:none/visibility:hidden 不豁免；B4"表单/媒体标签永不标"红线默认不豁免（:hover/瞬时态
+  // display:none/visibility:hidden 不豁免；B4"表单/媒体标签永不标"默认不豁免（:hover/瞬时态
   // 选择器命中不了属预期惰面，登记 docs05）。零新 storage 键、零新监听。
   // v1.3.3（round20）：formSelectors＝显式登记的表单控件面，是 B4 的唯一开口——仅该表命中的
   // BUTTON/INPUT 等可涂 rchip；includeSelectors 路径的 B4 跳过语义与 v1.3.2 逐字不变（jzzglod
@@ -772,12 +909,78 @@
           const dt = Math.round(nowMs() - t0);
           stats.rounds++; stats.rescanRounds++; stats.incrementalRounds++;
           stats.lastMs = dt; if (dt > stats.maxMs) stats.maxMs = dt;
+          for (const el of batch) { scheduleDeferred(el); } // v1.3.14（轮29）：新挂载子树迟到复扫入列（抽屉/portal 主案）
         }
       } catch { /* 增量出错：本轮放弃，下一批防抖仍会兜底 */ }
     }, 300);
   }
+
+  // v1.3.14（轮29＝P1-2 兜底主案）：迟到复扫——新挂载子树（portal/抽屉/懒载）首次扫描时站点样式
+  // 常未生效（变量未解析＝底判深/透明），CSS 生效**不产生任何 DOM 变更**＝属性观察也听不到，
+  // 唯一可靠唤醒＝挂载事件入列＋1.5s（样式/动画落定窗）后经既有 markContentCards(mode, scope)
+  // 单源重走一遍（幂等：add/restore 语义原生复用）。预算＝入列≤24 且同元素去重；每次执行≤12 个
+  // 作用域（超出记 deferredDrops 丢弃＝保持现有保护）；off/无模式＝清空零动作；大子树（>6000）跳过。
+  let deferredScopes = [], deferredTimer = null;
+  function scheduleDeferred(el) {
+    if (!el || el.nodeType !== 1) { return; }
+    if (deferredScopes.indexOf(el) !== -1 || deferredScopes.length >= 24) { return; }
+    deferredScopes.push(el);
+    if (deferredTimer) { return; }
+    deferredTimer = setTimeout(() => {
+      deferredTimer = null;
+      const mode = root.getAttribute("data-mb-reading-mode");
+      if (mode !== "dark" && mode !== "warm") { deferredScopes = []; return; }
+      const batch = deferredScopes.splice(0, 12);
+      if (deferredScopes.length) { stats.deferredDrops += deferredScopes.length; deferredScopes = []; }
+      let done = 0;
+      for (const sc of batch) {
+        if (!sc.isConnected) { continue; }
+        try {
+          let n = 0; const it = sc.querySelectorAll("*");
+          for (const q of it) { n++; if (n > 6000) { stats.deferredDrops++; n = -1; break; } } // 超大子树＝跳过不降级
+          if (n < 0) { continue; }
+          markContentCards(mode, sc); done++;
+        } catch { /* 单 scope 出错＝弃该 scope */ }
+      }
+      if (done) { try { tailSweepHooks(mode); } catch { /* 尾挥失败＝本轮迟到窗作废 */ } stats.deferredRechecks++; }
+    }, 1500);
+  }
   if (typeof MutationObserver !== "undefined") {
     new MutationObserver(scheduleRescan).observe(root, { childList: true, subtree: true });
+  }
+
+  // v1.3.14（轮29＝P1-2 兜底／2.8 族架构债清偿）：迁移窗复核观察器。R11=B 窄化规格的本体语义
+  // ＝"增量扫描不监听属性"，该本体不动；本块新增的只是**复核唤醒器**——已带显示换色族类的元素
+  // 其 class/style 属性变化（＝站点样式迟到，实际底可能已变，抽屉白卡态正例）时，400ms 防抖后
+  // 走既有 tailSweepHooks 单通路重派生，绝不另起增量扫描。三重成本守护：①回调只认 FAMILY_SELECTOR
+  // 命中元素（其余属性抖动＝jzzglod tickers 高频面，直接返回零成本）；②每分钟 ≤8 窗封顶，超限
+  // 只记 recheckDrops 不复核（已有保护保持现状，不降级）；③复核期自激抑制＝悬挂标志＋结束
+  // takeRecords 清空自身触发的记录（B5 红线从 childList 延伸到属性面）。off/无模式＝零动作。
+  if (typeof MutationObserver !== "undefined") {
+    let recheckTimer = null, recheckSuspended = 0, recheckBudget = 8, recheckWindow = Date.now();
+    const recheckMo = new MutationObserver((muts) => {
+      if (recheckSuspended > 0) { return; }
+      let hit = false;
+      for (const m of muts) {
+        const t = m.target;
+        try { if (t.nodeType === 1 && t.matches && t.matches(FAMILY_SELECTOR)) { hit = true; break; } } catch { /* 脱离/退化元素＝不命中 */ }
+      }
+      if (!hit) { return; }
+      const now = Date.now();
+      if (now - recheckWindow > 60000) { recheckWindow = now; recheckBudget = 8; }
+      if (recheckBudget <= 0) { stats.recheckDrops++; return; }
+      recheckBudget--;
+      if (recheckTimer) { clearTimeout(recheckTimer); }
+      recheckTimer = setTimeout(() => {
+        recheckTimer = null;
+        const mode = root.getAttribute("data-mb-reading-mode");
+        if (mode !== "dark" && mode !== "warm") { return; }
+        recheckSuspended++;
+        try { tailSweepHooks(mode); stats.rechecks++; } catch { /* 复核出错＝放弃本窗，保护保持现类 */ }
+        finally { try { recheckMo.takeRecords(); } catch { /* takeRecords 缺失＝悬挂标志已足够（单线程下一拍复位） */ } recheckSuspended--; }
+      }, 400);
+    });
+    recheckMo.observe(root, { attributes: true, attributeFilter: ["class", "style"], subtree: true });
   }
 
   // v1.2.10（P1-1.7 RC-B2）：初扫时机缺口——document_idle 时站点内容可能未就绪，满足全部

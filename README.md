@@ -35,14 +35,14 @@ Full details, context diagram, and design trade-offs: [docs/ARCHITECTURE.md](doc
 
 The repository treats the extension as an engineering artifact, not a code dump:
 
-- **65 behavior assertions** (`tools/test-time-logic.cjs`) — the real `content.js` / `background.js` / `shared.js` sources are loaded into a VM sandbox and exercised: mode scheduling, marking correctness, contrast gating, background walk (including the conservative image-background stop), incremental tail sweep, off-state cleanup, and cost guards.
+- **77 behavior assertions** (`tools/test-time-logic.cjs`) — the real `content.js` / `background.js` / `shared.js` sources are loaded into a VM sandbox and exercised: mode scheduling, marking correctness, contrast gating, background walk (including the conservative image-background stop), drawn-layer verification via `elementsFromPoint` with hard probe budgets, incremental tail sweep, migration-window rechecks (attribute-change re-derivation + deferred subtree rescan), site-rule audited openings, and cost guards.
 - **19 static checks** (`tools/validate.py`) — manifest integrity, permission surface vs. actual API usage, icon presence, packaging rules, no remote code.
 - **Reproducible packaging** (`tools/package.py`) — the ZIP derives its name from the manifest, refuses to overwrite a released version with different content, and round-trip re-validates the unpacked package. Rebuilding the release ZIP from source is **byte-identical** (same SHA-256).
 - **CI on every push** — all of the above run in GitHub Actions: [![CI](https://github.com/wade12124/A-Lightweight-Adaptive-Reading-Theme-Extension/actions/workflows/ci.yml/badge.svg)](../../actions)
 
 ## Release
 
-**[v1.3.2](../../releases)** — current stable. Built and verified on a real device (cold install, hard identity gate on the effective running version, seven on-page acceptance targets, before/after contrast readings). Download the installable ZIP from the release page.
+**[v1.3.14](../../releases/tag/v1.3.14)** — current stable (baseline promoted by the maintainer, 2026-12-06). Built and verified on a real device (cold install, hard identity gate on the effective running version, drawn-layer flips observed live, migration-window corrective rescan timed at ~1.1 s on a forced white-card, before/after contrast readings, perf red line ≤219 ms steady with this build measuring 7 ms on a news portal). Download the installable ZIP from the release page.
 
 ## Repository layout
 

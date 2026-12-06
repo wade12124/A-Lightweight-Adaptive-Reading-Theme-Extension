@@ -1,0 +1,20 @@
+/*
+ * P0-5 深色图片资产（2026-12-06，v1.3.9）
+ * 站点：tokenrhythm.studio；仅 dark 态生效，off/warm 不作用。
+ *   - brand-logo.svg：站点为浅色 header 设 filter:brightness(0)（黑）；深色 header 下需还原白色原图。
+ *   - NeoHorse 横幅 horse/wave：深色底上过暗，轻提亮（不改布局/尺寸）。
+ *   - 品牌图标（deepseek/qwen/neohorse.svg）为白底品牌瓦片，保留品牌色，不做反相/去底。
+ * 本文件由 manifest content_scripts.css 在 a-fix.css 之后加载；不新增监听/权限/storage。
+ */
+
+html[data-mb-reading-mode="dark"] img[src*="/figma/current/brand-logo.svg"] {
+  filter: none !important;
+}
+
+html[data-mb-reading-mode="dark"] img[src*="/images/neohorse-banner-horse.png"] {
+  filter: brightness(1.7) contrast(0.95) !important;
+}
+
+html[data-mb-reading-mode="dark"] img[src*="/images/neohorse-banner-wave.png"] {
+  filter: brightness(1.45) !important;
+}

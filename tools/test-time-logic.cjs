@@ -1,14 +1,14 @@
 // v1.1.0/v1.2.1/v1.2.2 时间逻辑 + 卡片/UI 壳识别机械自测：直接加载真实源码文件在 vm 沙箱执行。
 // 用法: node test-time-logic.cjs
 const fs = require("fs");
+const path = require("node:path"); // 轮27 路径卫生（读源码路径均先 path.resolve/join；365 行局部同名 require 为块级遮蔽，合法）
 const vm = require("vm");
 const assert = require("assert");
 
-const path = require("path");
-const SRC = path.join(__dirname, "..", "extension");
-const bgSrc = fs.readFileSync(`${SRC}/background.js`, "utf8");
-const ctSrc = fs.readFileSync(`${SRC}/content.js`, "utf8");
-const sharedSrc = fs.readFileSync(`${SRC}/shared.js`, "utf8");
+const SRC = path.resolve(__dirname, "..", "extension"); // 公开版：仓库布局 tools/../extension
+const bgSrc = fs.readFileSync(path.join(SRC, "background.js"), "utf8");
+const ctSrc = fs.readFileSync(path.join(SRC, "content.js"), "utf8");
+const sharedSrc = fs.readFileSync(path.join(SRC, "shared.js"), "utf8");
 
 let pass = 0;
 const cases = [];
@@ -23,7 +23,7 @@ const bgSandbox = {
   },
   console,
   importScripts: (...urls) => urls.forEach((u) =>
-    vm.runInContext(fs.readFileSync(`${SRC}/${u}`, "utf8"), bgSandbox))
+    vm.runInContext(fs.readFileSync(path.resolve(SRC, u), "utf8"), bgSandbox))
 };
 vm.createContext(bgSandbox);
 vm.runInContext(bgSrc, bgSandbox);
@@ -72,7 +72,7 @@ function stubMatch(el, sel) {
   });
 }
 function mkEl(opts) {
-  const o = Object.assign({ w: 350, h: 200, bg: "rgb(255,255,255)", text: "文".repeat(100), pos: "static", hasP: true, tag: "DIV", opacity: "1", media: [], children: null, bw: "0px", bc: "rgb(0,0,0)", bgi: "none", fg: "rgb(230,232,238)", disp: "block", id: "" }, opts);
+  const o = Object.assign({ w: 350, h: 200, bg: "rgb(255,255,255)", text: "文".repeat(100), pos: "static", hasP: true, tag: "DIV", opacity: "1", media: [], children: null, bw: "0px", bc: "rgb(0,0,0)", bgi: "none", fg: "rgb(230,232,238)", disp: "block", id: "", x: 0, y: 0 }, opts);
   const el = {
     __cls: new Set(),
     nodeType: 1,
@@ -83,10 +83,11 @@ function mkEl(opts) {
     tagName: o.tag,
     __o: o,
     get innerText() { __probe.inner++; return o.text; }, // v1.3.0 F5③：innerText 读取计数探针（对旧码惰性——旧码本就读取）
-    getBoundingClientRect: () => ({ width: o.w, height: o.h, top: 0, left: 0 }),
+    getBoundingClientRect: () => ({ width: o.w, height: o.h, top: o.y, left: o.x }), // v1.3.10（B/H5）：rect 原点可注入（默认 0,0＝对既有 67 组逐字节等值）
     querySelector: () => (o.hasP ? {} : null),
     querySelectorAll: (sel) => (/img|canvas|svg|video/.test(sel) ? o.media : (sel === "*" && o.children ? o.children : (o.children && /[\w-]/.test(sel) ? o.children.filter((e) => stubMatch(e, sel)) : []))),
-    matches: (sel) => stubMatch(el, sel) // v1.3.0 R19-MIN：增量轮 include 根自匹配（对旧码零调用＝惰性桩）
+    matches: (sel) => stubMatch(el, sel), // v1.3.0 R19-MIN：增量轮 include 根自匹配（对旧码零调用＝惰性桩）
+    contains: (o2) => { for (let n = o2; n; n = n.parentElement) { if (n === el) return true; } return false; } // v1.3.10（B/H5）：绘制栈链层判定桩（旧码零调用＝惰性）
   };
   el.classList = {
     add: (...cs) => { __probe.churn += cs.length; cs.forEach((c) => el.__cls.add(c)); },
@@ -138,6 +139,12 @@ function runContent(state, fakeDate, els, opts = {}) {
         if (sel === "body *") return els;
         if (sel.startsWith("div,")) return els.filter((e) => ["DIV", "SECTION", "ARTICLE", "MAIN", "ASIDE"].includes(e.tagName));
         return qsaSite(sel); // v1.3.0：未知选择器由"恒回全量 els"改为复合匹配（R19 include 可测性，F9④前置；既有调用面无其它选择器串）
+      },
+      // v1.3.10（B/H5）：绘制栈桩——opts.stackAt 注入点→栈映射；默认 []＝无绘制面（对既有 67 组惰性零变）。
+      // __efp 计数守护探测预算（区域缓存摊化断言用）。
+      elementsFromPoint: (x, y) => {
+        sandbox.__efp = (sandbox.__efp || 0) + 1;
+        return opts.stackAt ? opts.stackAt(x, y) : [];
       }
     },
     // v1.3.0（R19-MIN）：location 桩默认缺省（＝无站点命中），opts.hostname 注入（对旧码惰性——旧码不读 location）
@@ -155,8 +162,15 @@ function runContent(state, fakeDate, els, opts = {}) {
     },
     setTimeout: (fn, ms) => { (sandbox.__timers = sandbox.__timers || []).push({ fn, ms: ms || 0 }); return sandbox.__timers.length; }, // 1.2.10：带 delay 记录，R11 组只 flush 300ms 防抖、隔离 2.5s 一次性回扫
     performance: { now: (() => { let k = 0; return () => ++k; })() },
-    MutationObserver: function (cb) { this.observe = () => { sandbox.__mo = true; sandbox.__moCb = cb; }; },
-    Date: function () { return { getHours: () => fakeDate[0], getMinutes: () => fakeDate[1], getSeconds: () => 0 }; },
+    MutationObserver: function (cb) { // v1.3.14（H6）：多点记录——childList 观察者仍写 __moCb（既有任何组零扰动），属性观察者写 __moCb2；takeRecords 计数供自激抑制断言
+      const rec = { cb, opts: null, take: 0 };
+      (sandbox.__mos = sandbox.__mos || []).push(rec);
+      this.observe = (node, opts) => { sandbox.__mo = true; rec.opts = opts; if (opts && opts.childList) { sandbox.__moCb = cb; sandbox.__moChildOpts = opts; } else { sandbox.__moCb2 = cb; sandbox.__moAttrOpts = opts; } };
+      this.takeRecords = () => { rec.take++; sandbox.__takeRecords = (sandbox.__takeRecords || 0) + 1; return []; };
+      this.disconnect = () => {};
+    },
+    clearTimeout: (id) => { if (sandbox.__timers && id) sandbox.__timers[id - 1] = { fn: () => {}, ms: "cleared" }; },
+    Date: Object.assign(function () { return { getHours: () => fakeDate[0], getMinutes: () => fakeDate[1], getSeconds: () => 0 }; }, { now: () => 1000 }), // H6 预算窗＝冻结钟（分钟封顶可确定性测穿）
     Promise,
     chrome: {
       runtime: { id: "ext", onMessage: { addListener() {} } },
@@ -328,16 +342,16 @@ function runContent(state, fakeDate, els, opts = {}) {
   cases.push(["扫描上限 9000：尾部细条命中", true]);
 
   // ---------- v1.2.6 P1-1.2 结构守护：调度语义单一来源，杜绝三份拷贝复发 ----------
-  const panelSrc = fs.readFileSync(`${SRC}/panel.js`, "utf8");
-  const man = JSON.parse(fs.readFileSync(`${SRC}/manifest.json`, "utf8"));
-  const html = fs.readFileSync(`${SRC}/panel.html`, "utf8");
+  const panelSrc = fs.readFileSync(path.join(SRC, "panel.js"), "utf8");
+  const man = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
+  const html = fs.readFileSync(path.join(SRC, "panel.html"), "utf8");
   const DEF_RE = /function\s+(toMinutes|effectiveMode|validSchedule|minutesToNext)\s*\(/;
   for (const [f, txt] of [["background.js", bgSrc], ["content.js", ctSrc], ["panel.js", panelSrc]]) {
     assert.ok(!DEF_RE.test(txt), `${f} 不得自带调度函数定义（须用 shared.js）`);
   }
   assert.ok(/importScripts\(["']shared\.js["']\)/.test(bgSrc), "background 须 importScripts shared.js");
   assert.ok(!/TIME_RE/.test(panelSrc), "panel.js 不得残留已废除的 TIME_RE 引用");
-  assert.deepStrictEqual(man.content_scripts[0].js, ["shared.js", "content.js"], "content_scripts 首位须为 shared.js");
+  assert.deepStrictEqual(man.content_scripts[0].js, ["shared.js", "content.js", "a-fix.js"], "content_scripts 顺序须 shared→content→a-fix");
   const shIdx = html.indexOf("shared.js"), pjIdx = html.indexOf("panel.js");
   assert.ok(shIdx !== -1 && pjIdx !== -1 && shIdx < pjIdx, "panel.html 须先 shared.js 后 panel.js");
   cases.push(["单一来源结构守护（禁重复定义/挂载顺序/死引用）", true]);
@@ -356,9 +370,9 @@ function runContent(state, fakeDate, els, opts = {}) {
 
   // ---------- v1.2.6 P2-2.1 校验器自测：加一个未用权限必须让 validate 变红 ----------
   const { execFileSync } = require("child_process");
-  const path = require("path");
+  // path/fs 已由头部全局 require（轮27 路径卫生，避免块内重复声明引入 TDZ）
   const fsx = require("fs");
-  const tmp = path.join(__dirname, "_selftest");
+  const tmp = path.resolve(__dirname, "_selftest"); // 钩判据：先 path.resolve 规范化（原写死绝对串）
   fsx.rmSync(tmp, { recursive: true, force: true });
   fsx.mkdirSync(tmp, { recursive: true });
   for (const f of fsx.readdirSync(SRC)) {
@@ -858,6 +872,121 @@ function runContent(state, fakeDate, els, opts = {}) {
     cases.push(["v1.3.3 formSelectors 表单开口五断言（含站隔离/选择器最小集/off 全清）", true]);
   }
   {
+    // v1.3.11（round26＝backlog P0-11）：mimo studio 弹窗/顶栏 BUTTON 审靶登记。
+    // 先红自证：v1.3.10 码 SITE_RULES 无 aistudio 条目→本组按键断言必红。
+    // 桩约定＝后代取末段（stubMatch），生产端为真 DOM 限定作用域。
+    const modal = mkEl({ tag: "BUTTON", w: 96, h: 40, hasP: false, text: "我知道了", bg: "rgb(255,255,253)" });
+    modal.__cls.add("inline-flex"); modal.__cls.add("justify-center");
+    await runContent({ mode: "dark" }, [22, 0], [modal], { hostname: "aistudio.xiaomimimo.com" });
+    assert.ok(modal.__cls.has("mb-rchip"), "v1.3.11：mimo 弹窗动作钮（div.shadow-3xl/nav button.inline-flex.justify-center 末段）显式登记→涂 rchip（v1.3.10 无条目→红）");
+    assert.strictEqual([...modal.__cls].filter((c) => c.startsWith("mb-")).length, 1, "v1.3.11 走既有 rchip 不叠第五类");
+    const cta = mkEl({ tag: "BUTTON", w: 120, h: 44, hasP: false, text: "立即创建", bg: "rgb(0,0,0)" });
+    cta.__cls.add("bg-mimo-btn-primary-bg-default");
+    await runContent({ mode: "warm" }, [10, 0], [cta], { hostname: "aistudio.xiaomimimo.com" });
+    assert.ok(cta.__cls.has("mb-rchip"), "v1.3.11：立即创建品牌 CTA（bg-mimo-btn-primary-bg-default）warm 侧同涂");
+    const unreg = mkEl({ tag: "BUTTON", w: 120, h: 40, hasP: false, text: "其它按钮", bg: "rgb(255,255,255)" });
+    unreg.__cls.add("inline-flex"); unreg.__cls.add("items-center");
+    await runContent({ mode: "dark" }, [22, 0], [unreg], { hostname: "aistudio.xiaomimimo.com" });
+    assert.ok(!unreg.__cls.has("mb-rchip"), "v1.3.11：命中站未登记按钮仍守 B4（开口只到审靶三条，不站级泛涂）");
+    const otherHost = mkEl({ tag: "BUTTON", w: 120, h: 44, hasP: false, text: "立即创建", bg: "rgb(0,0,0)" });
+    otherHost.__cls.add("bg-mimo-btn-primary-bg-default");
+    await runContent({ mode: "dark" }, [22, 0], [otherHost], { hostname: "www.example.com" });
+    assert.ok(!otherHost.__cls.has("mb-rchip"), "v1.3.11：非命中站零影响（不外溢）");
+    const stale = mkEl({ tag: "BUTTON", w: 96, h: 40, hasP: false, text: "我知道了", bg: "rgb(255,255,253)" });
+    stale.__cls.add("inline-flex"); stale.__cls.add("justify-center"); stale.__cls.add("mb-rchip");
+    await runContent({ mode: "off" }, [22, 0], [stale], { hostname: "aistudio.xiaomimimo.com" });
+    assert.ok(!stale.__cls.has("mb-rchip"), "v1.3.11：off 全清覆盖 mimo 登记面（clearContentCards 同源）");
+    cases.push(["v1.3.11 mimo formSelectors 审靶六断言（双模/不叠类/未登记守 B4/站隔离/off 全清）", true]);
+  }
+  {
+    // v1.3.12（round27＝backlog P0-12）：eastmoney 顶条 div.tw-nav 白底审靶（includeSelectors）。
+    // 先红自证：v1.3.11 码无 eastmoney 条目→本组必红。
+    const bar = mkEl({ w: 350, h: 30, hasP: false, text: "网站首页", bg: "rgb(247,247,247)", opacity: "0" });
+    bar.__cls.add("tw-nav");
+    await runContent({ mode: "dark" }, [22, 0], [bar], { hostname: "kuaixun.eastmoney.com" });
+    assert.ok(bar.__cls.has("mb-rchip"), "v1.3.12：eastmoney div.tw-nav 强制涂 rchip（α0 面引擎本跳过＝规则唯一通路，先红判别；host endsWith 覆盖子域）");
+    assert.strictEqual([...bar.__cls].filter((c) => c.startsWith("mb-")).length, 1, "v1.3.12 走既有 rchip 不叠类");
+    const other = mkEl({ w: 350, h: 30, hasP: false, text: "普通条", bg: "rgb(247,247,247)", opacity: "0" });
+    other.__cls.add("tw-nav");
+    await runContent({ mode: "dark" }, [22, 0], [other], { hostname: "www.example.com" });
+    assert.ok(!other.__cls.has("mb-rchip"), "v1.3.12：非命中站零影响（审靶不外溢）");
+    const stale = mkEl({ w: 350, h: 30, hasP: false, text: "网站首页", bg: "rgb(247,247,247)", opacity: "0" });
+    stale.__cls.add("tw-nav"); stale.__cls.add("mb-rchip");
+    await runContent({ mode: "off" }, [22, 0], [stale], { hostname: "kuaixun.eastmoney.com" });
+    assert.ok(!stale.__cls.has("mb-rchip"), "v1.3.12：off 全清覆盖 eastmoney 审靶面");
+    cases.push(["v1.3.12 eastmoney tw-nav 审靶四断言（涂类/不叠类/站隔离/off 全清）", true]);
+  }
+  {
+    // v1.3.14（轮29＝P1-2 兜底／2.8 族复核轮）：迁移窗复核观察器六断言。
+    // 先红自证＝v1.3.13 码无第二观察者→__moCb2 undefined→首断言必红；H6d/e 预算窗用冻结钟。
+    const face = mkEl({ w: 300, h: 60, hasP: false, text: "输入单价 ¥3.00/M Tokens", bg: "rgb(35,40,52)", fg: "rgb(51,51,51)" });
+    const { sandbox } = await runContent({ mode: "dark" }, [22, 0], [face]);
+    const st = sandbox.__mbReadingScanStats;
+    assert.ok(sandbox.__moCb2, "H6a 结构：属性观察者已注册（v1.3.13 无第二观察者→红）");
+    assert.ok(face.__cls.has("mb-rilight"), "H6a 前提：深底×站点墨字 cr≈1.19→初扫获 rilight 浅色保护");
+    assert.ok(sandbox.__moAttrOpts && sandbox.__moAttrOpts.attributes === true && Array.isArray(sandbox.__moAttrOpts.attributeFilter) && sandbox.__moAttrOpts.attributeFilter.join() === "class,style", "H6a2 attributeFilter 只钉 class/style（characterData 等一律不听）");
+    const t0len = (sandbox.__timers || []).length;
+    sandbox.__moCb2([{ type: "attributes", target: face }]);
+    assert.ok((sandbox.__timers || []).length > t0len, "H6b：族类元素属性变更→排定复核定时器");
+    face.__bg = "rgb(247,247,247)"; // ＝样式迟到案例①：卡底落白且站点自身墨字已达标
+    let ts = sandbox.__timers || []; sandbox.__timers = [];
+    ts.filter((x) => x.ms === 400).forEach((x) => x.fn());
+    assert.ok(!face.__cls.has("mb-rilight"), "H6b1 复核撤类：白底×站点墨字 cr12.6 已可读→撤过度保护还原（v1.3.13 从不复判＝红）");
+    assert.strictEqual(st.rechecks, 1, "H6b1 读数：rechecks=1（单通路＝只唤 tailSweep，不另起增量扫描）");
+    assert.ok(sandbox.__takeRecords >= 1, "H6b1.5 自激抑制：复核后 takeRecords 清空自变更队列");
+    const card = mkEl({ w: 320, h: 80, hasP: false, text: "输出单价 ¥12.00/M Tokens", bg: "rgb(35,40,52)", fg: "rgb(230,232,238)" });
+    const r3 = await runContent({ mode: "dark" }, [22, 0], [card]);
+    const st3 = r3.sandbox.__mbReadingScanStats;
+    card.__cls.add("mb-rilight"); // ＝模拟"底还是深时已有保护"的旧态
+    assert.ok(r3.sandbox.__moCb2, "H6b2 结构：第二观察者在新沙箱同样注册");
+    r3.sandbox.__moCb2([{ type: "attributes", target: card }]);
+    card.__bg = "rgb(247,247,247)"; // ＝样式迟到案例②＝用户白卡态：浅字×白底
+    let ts3 = r3.sandbox.__timers || []; r3.sandbox.__timers = [];
+    ts3.filter((x) => x.ms === 400).forEach((x) => x.fn());
+    assert.ok(card.__cls.has("mb-rinverse") && !card.__cls.has("mb-rilight"), "H6b2 复核翻案：浅字×迟到白底→rinverse 墨色（P1-2 兜底本体）");
+    assert.strictEqual(st3.rechecks, 1, "H6b2 独立计数：每沙箱一次唤醒互不串");
+    const noise = mkEl({ w: 300, h: 24, hasP: false, text: "ticker 噪声", bg: "rgb(255,255,255)" });
+    const tn = (sandbox.__timers || []).length;
+    sandbox.__moCb2([{ type: "attributes", target: noise }]);
+    assert.strictEqual((sandbox.__timers || []).length, tn, "H6c2 成本守护：非族元素属性变更＝零唤醒（jzzglod tickers 高频面）");
+    card.__bg = "rgb(35,40,52)";
+    for (let k = 0; k < 9; k++) {
+      card.__cls.add("mb-rilight"); // 每窗重挂旧保护态（上一轮复核可能已撤/翻＝唤醒面必须存在）
+      r3.sandbox.__moCb2([{ type: "attributes", target: card }]);
+      ts3 = r3.sandbox.__timers || []; r3.sandbox.__timers = [];
+      ts3.filter((x) => x.ms === 400).forEach((x) => x.fn());
+    }
+    assert.strictEqual(st3.rechecks, 8, "H6d 封顶：冻结钟下每分钟窗≤8 次复核（1+7）");
+    assert.strictEqual(st3.recheckDrops, 2, "H6d 超限只丢弃登记不复核（已有保护保持，不降级）");
+    const offFace = mkEl({ w: 300, h: 60, hasP: false, text: "残留保护面", bg: "rgb(35,40,52)", fg: "rgb(51,51,51)" });
+    offFace.__cls.add("mb-rinverse");
+    const r2 = await runContent({ mode: "off" }, [22, 0], [offFace]);
+    if (r2.sandbox.__moCb2) {
+      r2.sandbox.__moCb2([{ type: "attributes", target: offFace }]);
+      const ts2 = r2.sandbox.__timers || []; r2.sandbox.__timers = [];
+      ts2.filter((x) => x.ms === 400).forEach((x) => x.fn());
+    }
+    assert.strictEqual((r2.sandbox.__mbReadingScanStats || {}).rechecks, 0, "H6e off 零动作：模式非深/暖＝复核直接退出（属性观察器不产生 off 成本）");
+    // H6g 迟到复扫＝P1-2 主案：挂载→300ms 增量判深（样式未落）→+1500ms 复扫按已落白底重标
+    const drawer = mkEl({ w: 340, h: 120, hasP: false, text: "免费试用 POST /v1/decision", bg: "rgb(24,26,33)", fg: "rgb(230,232,238)" });
+    const r4 = await runContent({ mode: "dark" }, [22, 0], [drawer]);
+    r4.sandbox.__moCb([{ addedNodes: [drawer], type: "childList" }]); // ＝抽屉挂载事件
+    let ts4 = r4.sandbox.__timers || []; r4.sandbox.__timers = [];
+    ts4.filter((x) => x.ms === 300).forEach((x) => x.fn()); // 增量轮＝首判深底（浅字达标，无动作）
+    drawer.__bg = "rgb(250,250,250)"; // ＝1.2s 后站点样式落地＝白卡态（无任何 DOM 变更）
+    ts4 = r4.sandbox.__timers || []; r4.sandbox.__timers = [];
+    ts4.filter((x) => x.ms === 1500).forEach((x) => x.fn()); // 迟到复扫窗
+    const st4 = r4.sandbox.__mbReadingScanStats;
+    assert.strictEqual(st4.deferredRechecks, 1, "H6g 迟到复扫执行一次（stats.deferredRechecks；v1.3.13 无此通路＝红）");
+    assert.ok([...drawer.__cls].some((c) => c.startsWith("mb-")), "H6g 复扫后白卡被重新处置（标记或保护类落地＝不再留白）");
+    assert.ok(ctSrc.includes("}, 1500);") && (ctSrc.match(/deferredTimer = setTimeout\(/g) || []).length === 1, "H6g2 结构守护：迟到窗定时器唯一（1500ms）");
+    assert.ok(ctSrc.includes('attributeFilter: ["class", "style"]'), "H6f 结构守护：属性过滤器字面在位（扩面即红）");
+    assert.strictEqual((ctSrc.match(/recheckMo\.observe\(/g) || []).length, 1, "H6f 结构守护：属性观察点唯一挂 root");
+    assert.strictEqual((ctSrc.match(/tailSweepHooks\(/g) || []).length, 4, "H6f 单源守护＝定义＋增量轮尾挥＋属性复核＋迟到复扫（第五处＝分叉，红）");
+    assert.strictEqual((ctSrc.match(/scheduleDeferred\(/g) || []).length, 2, "H6f 唤醒唯一＝定义＋增量分支一处入列");
+    cases.push(["v1.3.14 迁移窗复核八断言＋迟到复扫四断言（双机制全包）", true]);
+  }
+  {
     // v1.3.3b（设备补测 2026-12-03）：surfaceSelectors＝白色由 ::before 伪元素绘制的审靶面
     // （百度 #page/.se-page-bd 的 20px 全宽白条；知乎 button.ContentItem-more 的"阅读全文"白渐变）。
     // 先红自证：v1.3.3 码无 surfaceSelectors 路径→本组必红。处理＝标 mb-rsurf，CSS 压伪元素层。
@@ -989,6 +1118,83 @@ function runContent(state, fakeDate, els, opts = {}) {
     assert.ok(faceF.__cls.has("mb-rilight") && !faceF.__cls.has("mb-rinverse"), "H4 F-α：增量尾挥复读半透 fg 合成 2.27<3＝不撤→argmax 浅类（旧码原始 16.17≥3 误撤→零族类→红）");
     assert.strictEqual([...faceF.__cls].filter((c) => c.startsWith("mb-")).length, 1, "H4 重派生后族内仍仅一类");
     cases.push(["v1.3.2-H4 F-α 半透 fg 撤类复读合成对齐（:278↔:241 同律）", true]);
+  }
+
+  // ---------- v1.3.10（B／RC-BG-STACK，round-plan R1.3.10-BG-STACK.md）H5 组：绘制底校验 ----------
+  // 桩约定：opts.stackAt 注入 elementsFromPoint 点→栈；默认 []＝无绘制面（既有 67 组惰性零变）。
+  // 对旧码结构性必红：接入点缺失→判浅即误涂（a/c）/必红；unknown/cap/负缓存读数不存在（d）→红。
+  {
+    // H5a+b：兄弟层铺深色 opaque 面（veil@y60..360），祖先为 fixed 白面板（判浅底＝P0-1/P2-2 族载体）。
+    // 旧码：判浅底→浅字误涂墨（P0-1 误涂族）∧墨字门控达标不动（墨压绘制深底）。
+    // 新码：探测绘制面 (30,32,38)→浅字保持（零反算）；墨字 argmax 反算→mb-rilight。
+    assert.ok(crLocal([230, 232, 238], [30, 32, 38]) >= 3 && crLocal([53, 45, 34], [30, 32, 38]) < 3, "外部断言：浅字×绘制深面达标∧墨字×绘制深面<3");
+    const bdA = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const veilA = mkEl({ w: 400, h: 300, x: 0, y: 60, hasP: false, text: "", bg: "rgb(30,32,38)", parent: bdA });
+    const txtLight = mkEl({ w: 120, h: 20, x: 50, y: 100, hasP: false, text: "趋势", bg: "rgba(0,0,0,0)", parent: bdA, fg: "rgb(230,232,238)" });
+    const txtInk = mkEl({ w: 120, h: 20, x: 50, y: 140, hasP: false, text: "列表", bg: "rgba(0,0,0,0)", parent: bdA, fg: "rgb(53,45,34)" });
+    const { sandbox: sbA } = await runContent({ mode: "dark" }, [22, 0], [veilA, txtLight, txtInk], { stackAt: () => [veilA, bdA] });
+    assert.ok(!famOf(txtLight).length, "H5a：兄弟深面铺底→绘制底替换判浅→浅字保持（旧码误涂墨类→红）");
+    assert.ok(txtInk.__cls.has("mb-rilight") && !txtInk.__cls.has("mb-rinverse"), "H5b：墨字×绘制深底→argmax 翻浅类（旧码门控达标不动→墨压深底→红）");
+    assert.ok(sbA.__mbReadingScanStats.paintFlips >= 1 && sbA.__mbReadingScanStats.paintProbes >= 1, "H5 探测读数入 stats（CDP 可观测）");
+    cases.push(["v1.3.10-H5ab 兄弟 opaque 绘制面：浅字保持/墨字翻浅（B 双侧）", true]);
+  }
+  {
+    // H5c：渐变覆盖层（stop rgb 数值可析）→均值近似 (34,37,44) 深面→同 a/b 律。
+    const bdC = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const veilC = mkEl({ w: 400, h: 300, x: 0, y: 60, hasP: false, text: "", bg: "rgba(0,0,0,0)", bgi: "linear-gradient(180deg, rgb(40,44,52), rgb(28,30,36))", parent: bdC });
+    const txtC = mkEl({ w: 120, h: 20, x: 50, y: 100, hasP: false, text: "今天", bg: "rgba(0,0,0,0)", parent: bdC, fg: "rgb(53,45,34)" });
+    const txtC2 = mkEl({ w: 120, h: 20, x: 50, y: 140, hasP: false, text: "南风", bg: "rgba(0,0,0,0)", parent: bdC, fg: "rgb(230,232,238)" });
+    await runContent({ mode: "dark" }, [22, 0], [veilC, txtC, txtC2], { stackAt: () => [veilC, bdC] });
+    assert.ok(txtC.__cls.has("mb-rilight"), "H5c：深色渐变覆盖层均值近似→墨字翻浅（天气卡原型＝P0-1 载体）");
+    assert.ok(!famOf(txtC2).length, "H5c：浅字×渐变近似深面达标保持");
+    cases.push(["v1.3.10-H5c 渐变覆盖层数值均值近似（cosc-card-peak 原型）", true]);
+  }
+  {
+    // H5d：hex/不可析渐变＝保守保祖先底＋unknown 登记（不可证伪集同律）；旧码无 unknown 读数→红。
+    const bdD = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const veilD = mkEl({ w: 400, h: 300, x: 0, y: 60, hasP: false, text: "", bg: "rgba(0,0,0,0)", bgi: "linear-gradient(#abc, #123)", parent: bdD });
+    const txtD = mkEl({ w: 120, h: 20, x: 50, y: 100, hasP: false, text: "小面", bg: "rgba(0,0,0,0)", parent: bdD, fg: "rgb(230,232,238)" });
+    const { sandbox: sbD } = await runContent({ mode: "dark" }, [22, 0], [veilD, txtD], { stackAt: () => [veilD, bdD] });
+    assert.ok(sbD.__mbReadingScanStats.paintUnknown >= 1, "H5d：不可析渐变→paintUnknown 累计");
+    assert.ok(txtD.__cls.has("mb-rinverse"), "H5d：不可析渐变＝保守沿用祖先判底（v1.3.9 行为不放宽，禁猜渐变均值）");
+    cases.push(["v1.3.10-H5d 不可析渐变保守＋unknown 登记", true]);
+  }
+  {
+    // H5e：视口外（cy<0）＝零探测（保 v1.3.9 行为；屏外非用户可见）。守护性，新旧同绿。
+    const bdE = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const txtOut = mkEl({ w: 120, h: 20, x: 50, y: -400, hasP: false, text: "屏外", bg: "rgba(0,0,0,0)", parent: bdE, fg: "rgb(230,232,238)" });
+    const { sandbox: sbE } = await runContent({ mode: "dark" }, [22, 0], [txtOut], { stackAt: () => [bdE] });
+    assert.ok(!sbE.__efp, "H5e：视口外零 elementsFromPoint 调用");
+    assert.ok(txtOut.__cls.has("mb-rinverse"), "H5e：视口外沿用祖先判定（已知残留＝屏外不可见，D 轮滚动面补采）");
+    cases.push(["v1.3.10-H5e 视口外零探测守护", true]);
+  }
+  {
+    // H5f：off 态＝零探测零落地（apply off 分支不进标记通路）。守护性。
+    const bdF2 = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const txtF2 = mkEl({ w: 120, h: 20, x: 50, y: 100, hasP: false, text: "小面", bg: "rgba(0,0,0,0)", parent: bdF2, fg: "rgb(230,232,238)" });
+    const { sandbox: sbF2 } = await runContent({ mode: "off" }, [22, 0], [txtF2], { stackAt: () => [bdF2] });
+    assert.ok(!sbF2.__efp && !famOf(txtF2).length, "H5f：off 态零探测零类（退化成本为零）");
+    cases.push(["v1.3.10-H5f off 零成本守护", true]);
+  }
+  {
+    // H5g：区域缓存摊化——一面 veil 覆盖 150 浅字面，elementsFromPoint 全轮仅 1 次（预算护栏核心断言）。
+    const bdG = mkEl({ pos: "fixed", w: 400, h: 900, hasP: false, text: "", bg: "rgb(245,246,250)" });
+    const veilG = mkEl({ w: 400, h: 300, x: 0, y: 60, hasP: false, text: "", bg: "rgb(30,32,38)", parent: bdG });
+    const kids = [];
+    for (let i = 0; i < 150; i++) {
+      kids.push(mkEl({ w: 60, h: 16, x: 50 + (i % 2) * 100, y: 100 + (i % 150), hasP: false, text: "小面", bg: "rgba(0,0,0,0)", parent: bdG, fg: "rgb(230,232,238)" }));
+    }
+    const { sandbox: sbG } = await runContent({ mode: "dark" }, [22, 0], [veilG, ...kids], { stackAt: () => [veilG, bdG] });
+    assert.strictEqual(sbG.__efp, 1, "H5g：150 面同覆盖层区域＝一次探测（无缓存→64 顶退化→红）");
+    assert.ok(kids.every((e) => !famOf(e).length), "H5g：深绘制面下浅字全体保持（零误涂）");
+    cases.push(["v1.3.10-H5g 区域缓存摊化（性能预算核心）", true]);
+  }
+  {
+    // H5h：结构守护——轮初 reset＋预算上限＋gBCR 直传（时序/成本红线静态断言）。
+    assert.ok(ctSrc.includes("paintLayers = null; paintProbes = 0;"), "H5h：轮初 reset 在位（增量轮亦，防 SPA stale）");
+    assert.ok(ctSrc.includes("const PAINT_PROBE_CAP = 64") && ctSrc.includes("inverseClassFor(el, cs, mode, r)"), "H5h：预算上限＋markShells gBCR 直传在位");
+    assert.ok(ctSrc.includes("document.elementsFromPoint"), "H5h：探测 API 单点在 paintVerifyBg（禁散落）");
+    cases.push(["v1.3.10-H5h 结构守护（reset/上限/单点）", true]);
   }
 
   console.log("== content/background 断言 ==");
